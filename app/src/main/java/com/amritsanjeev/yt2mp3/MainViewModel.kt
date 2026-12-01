@@ -18,6 +18,9 @@ import java.util.UUID
 /** How long to wait after the link stops changing before fetching its info. */
 private const val FETCH_DELAY_MS = 600L
 
+private const val LAST_UPDATE_CHECK = "last_ytdlp_update_check"
+private const val UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     var url by mutableStateOf("")
         private set
@@ -35,9 +38,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var updating by mutableStateOf(false)
         private set
 
-    /** Unpacking yt-dlp takes a few seconds on first run, so start straight away. */
+    /**
+     * Unpacking yt-dlp takes a few seconds on first run, so start straight away.
+     * The yt-dlp built into the APK soon falls behind YouTube's changes, which
+     * shows up as "HTTP Error 403: Forbidden", so also update it once a day.
+     */
     private val setup = viewModelScope.async(Dispatchers.IO) {
-        runCatching { Downloader.init(app) }
+        runCatching {
+            Downloader.init(app)
+            autoUpdate(app)
+        }
+    }
+
+    private suspend fun autoUpdate(app: Application) {
+        val prefs = app.getSharedPreferences("settings", Application.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong(LAST_UPDATE_CHECK, 0) < UPDATE_INTERVAL_MS) return
+        val previous = status
+        status("Checking for a yt-dlp update...")
+        val updated = runCatching { Downloader.update(app) }
+        updated.onSuccess { prefs.edit().putLong(LAST_UPDATE_CHECK, now).apply() }
+        // An offline phone shouldn't block downloads; the old yt-dlp may still work.
+        status(
+            if (updated.getOrNull() == true) "yt-dlp updated to ${Downloader.version(app)}." else previous,
+        )
     }
 
     private var fetchJob: Job? = null

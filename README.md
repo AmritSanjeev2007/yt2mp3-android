@@ -41,7 +41,7 @@ sideloading the APK.
    **Music/YouTube to MP3**.
 
 If downloads start failing for videos that play fine, YouTube has changed
-something: open **More → Update yt-dlp**.
+something. The app updates yt-dlp once a day when it starts, and **More → Update yt-dlp** updates it right away.
 
 ## Tests
 
