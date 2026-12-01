@@ -55,6 +55,18 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Google Play doesn't allow YouTube downloaders, so the app is installed by
 sideloading the APK.
 
+### Release APK for a phone
+
+```bash
+./gradlew assembleRelease
+```
+
+This makes `app/build/outputs/apk/release/app-arm64-v8a-release.apk` (for
+phones) and an x86_64 one (for the emulator). It's signed with `release.jks`,
+whose passwords are in `keystore.properties`; git ignores both. **Back them
+up**: Android only installs an update signed with the same key, and without it
+the app has to be uninstalled first, which deletes its songs.
+
 ## Using the app
 
 1. Paste a link into **Video link**, or press **Share** in the YouTube app and

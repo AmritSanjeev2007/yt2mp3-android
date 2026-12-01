@@ -1,6 +1,15 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// The release signing key's passwords live in keystore.properties, which
+// git ignores. Without it, release builds are left unsigned.
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -14,17 +23,34 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+    }
 
-        // arm64 for phones, x86_64 for the emulator. yt-dlp's Python and
-        // ffmpeg are native code, so each ABI adds tens of MB.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+    // One APK per CPU type: arm64 for phones, x86_64 for the emulator.
+    // yt-dlp's Python and ffmpeg are native code, so each adds tens of MB.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
+    signingConfigs {
+        if (keystoreProps.isNotEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
