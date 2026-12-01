@@ -37,6 +37,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var updating by mutableStateOf(false)
         private set
+    /** The Update yt-dlp screen's own status line. */
+    var updateStatus by mutableStateOf<String?>(null)
+        private set
+    var ytDlpVersion by mutableStateOf<String?>(null)
+        private set
+    /** When yt-dlp was last checked for updates, in epoch ms (0 = never). */
+    var lastUpdateCheck by mutableStateOf(0L)
+        private set
+    /** The file name of the last finished download, for "Play it". */
+    var lastDownload by mutableStateOf<String?>(null)
+        private set
+
+    // Declared before setup, which reads it from another thread straight away.
+    private val prefs = app.getSharedPreferences("settings", Application.MODE_PRIVATE)
+
+    init {
+        lastUpdateCheck = prefs.getLong(LAST_UPDATE_CHECK, 0)
+    }
 
     /**
      * Unpacking yt-dlp takes a few seconds on first run, so start straight away.
@@ -46,22 +64,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val setup = viewModelScope.async(Dispatchers.IO) {
         runCatching {
             Downloader.init(app)
+            withContext(Dispatchers.Main) { ytDlpVersion = Downloader.version(app) }
             autoUpdate(app)
         }
     }
 
     private suspend fun autoUpdate(app: Application) {
-        val prefs = app.getSharedPreferences("settings", Application.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (now - prefs.getLong(LAST_UPDATE_CHECK, 0) < UPDATE_INTERVAL_MS) return
         val previous = status
         status("Checking for a yt-dlp update...")
         val updated = runCatching { Downloader.update(app) }
-        updated.onSuccess { prefs.edit().putLong(LAST_UPDATE_CHECK, now).apply() }
         // An offline phone shouldn't block downloads; the old yt-dlp may still work.
-        status(
-            if (updated.getOrNull() == true) "yt-dlp updated to ${Downloader.version(app)}." else previous,
-        )
+        withContext(Dispatchers.Main) {
+            updated.onSuccess { checked(now) }
+            ytDlpVersion = Downloader.version(app)
+            status = if (updated.getOrNull() == true) "yt-dlp updated to $ytDlpVersion." else previous
+            if (updated.getOrNull() == true) updateStatus = "Updated automatically to $ytDlpVersion."
+        }
+    }
+
+    private fun checked(time: Long) {
+        lastUpdateCheck = time
+        prefs.edit().putLong(LAST_UPDATE_CHECK, time).apply()
     }
 
     private var fetchJob: Job? = null
@@ -121,12 +146,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         processId = id
         downloading = true
         progress = null
+        lastDownload = null
         status = "Starting download..."
 
         viewModelScope.launch {
             val app = getApplication<Application>()
-            // yt-dlp writes into the app's private cache, then the MP3 is
-            // copied into Music, where yt-dlp itself can't write.
+            // yt-dlp writes into a scratch folder, so its temporary files
+            // never show up in the library; the finished MP3 then moves there.
             val workDir = File(app.cacheDir, "downloads/$id")
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -137,16 +163,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             if (line.isNotBlank()) status = line.trim()
                         }
                     }
-                    status("Saving to Music...")
-                    saveToMusic(app, mp3)
-                    mp3.name
+                    Library.get(app).add(mp3).name
                 }.also { workDir.deleteRecursively() }
             }
             processId = null
             downloading = false
             progress = null
             status = result.fold(
-                onSuccess = { "Done! Saved $it to $MUSIC_FOLDER_LABEL" },
+                onSuccess = {
+                    lastDownload = it
+                    "Done! Saved $it to your library."
+                },
                 onFailure = { "Error: ${it.message}" },
             )
         }
@@ -161,20 +188,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun updateYtDlp() {
         if (updating || downloading) return
         updating = true
-        status = "Updating yt-dlp..."
+        updateStatus = "Updating yt-dlp..."
         viewModelScope.launch {
             val app = getApplication<Application>()
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     ready()
-                    val updated = Downloader.update(app)
-                    updated to Downloader.version(app)
+                    Downloader.update(app) to Downloader.version(app)
                 }
             }
             updating = false
-            status = result.fold(
+            result.onSuccess { (_, version) ->
+                ytDlpVersion = version
+                checked(System.currentTimeMillis())
+            }
+            updateStatus = result.fold(
                 onSuccess = { (updated, version) ->
-                    if (updated) "yt-dlp updated to $version." else "yt-dlp is up to date ($version)."
+                    if (updated) "Updated to $version." else "Already up to date."
                 },
                 onFailure = { "Error: ${it.message}" },
             )

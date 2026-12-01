@@ -60,6 +60,8 @@ dependencies {
     implementation(libs.coil.network)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
 
     testImplementation(libs.junit)
     // Android's built-in org.json is a stub in local unit tests.

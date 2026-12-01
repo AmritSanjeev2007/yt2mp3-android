@@ -3,83 +3,103 @@ package com.amritsanjeev.yt2mp3
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** The modes in the side panel. */
+enum class Screen(val title: String, val icon: ImageVector) {
+    Download("Download", AppIcons.Download),
+    Library("Library", AppIcons.Library),
+    Find("Find MP3s on phone", AppIcons.Search),
+    Update("Update yt-dlp", AppIcons.Update),
+}
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainViewModel by viewModels()
+    private val downloads: MainViewModel by viewModels()
+    private val library: LibraryViewModel by viewModels()
+    private var screen by mutableStateOf(Screen.Download)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) handleShare(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
-            AppTheme { MainScreen(viewModel) }
+            AppTheme {
+                App(downloads, library, screen, onScreen = { screen = it })
+            }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShare(intent)
+        handleIntent(intent)
     }
 
-    private fun handleShare(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.let(viewModel::onShared)
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        if (intent.action == Intent.ACTION_SEND) {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let(downloads::onShared)
+            screen = Screen.Download
+        }
+        intent.getStringExtra(EXTRA_SCREEN)?.let { name ->
+            Screen.entries.find { it.name == name }?.let { screen = it }
+        }
+    }
+
+    companion object {
+        /** Opens a given screen, e.g. from the media notification. */
+        const val EXTRA_SCREEN = "screen"
     }
 }
 
@@ -98,137 +118,135 @@ private fun AppTheme(content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainScreen(vm: MainViewModel) {
-    var menuOpen by remember { mutableStateOf(false) }
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
+private fun App(
+    downloads: MainViewModel,
+    library: LibraryViewModel,
+    screen: Screen,
+    onScreen: (Screen) -> Unit,
+) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("YouTube to MP3") },
-                actions = {
-                    TextButton(onClick = { menuOpen = true }) { Text("More") }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Update yt-dlp") },
-                            enabled = !vm.updating && !vm.downloading,
-                            onClick = {
-                                menuOpen = false
-                                vm.updateYtDlp()
-                            },
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedTextField(
-                value = vm.url,
-                onValueChange = vm::onUrlChange,
-                label = { Text("Video link") },
-                placeholder = { Text("https://www.youtube.com/watch?v=...") },
-                singleLine = true,
-                enabled = !vm.downloading,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { vm.download() }),
-                trailingIcon = {
-                    TextButton(
-                        enabled = !vm.downloading,
+    library.message?.let { msg ->
+        LaunchedEffect(msg) {
+            snackbar.showSnackbar(msg)
+            library.message = null
+        }
+    }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    "YouTube to MP3",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp),
+                )
+                for (s in Screen.entries) {
+                    NavigationDrawerItem(
+                        label = { Text(s.title) },
+                        icon = { Icon(s.icon, contentDescription = null) },
+                        selected = s == screen,
                         onClick = {
-                            clipboard.getText()?.text?.let { vm.onUrlChange(findLink(it) ?: it.trim()) }
+                            onScreen(s)
+                            scope.launch { drawer.close() }
                         },
-                    ) { Text("Paste") }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Preview(vm)
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = vm::download,
-                    enabled = !vm.downloading && vm.url.isNotBlank(),
-                ) { Text("Download") }
-                if (vm.downloading) {
-                    Spacer(Modifier.width(12.dp))
-                    OutlinedButton(onClick = vm::cancel) { Text("Cancel") }
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
                 }
             }
-
-            if (vm.downloading) {
-                val p = vm.progress
-                if (p == null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else {
-                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                }
+        },
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(screen.title) },
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }) {
+                            Icon(AppIcons.Menu, contentDescription = "Open menu")
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (library.currentSong != null) NowPlayingBar(library, onOpen = { onScreen(Screen.Library) })
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            val content = Modifier.padding(padding).imePadding()
+            when (screen) {
+                Screen.Download -> DownloadScreen(downloads, onOpenLibrary = { onScreen(Screen.Library) }, content)
+                Screen.Library -> LibraryScreen(library, onFind = { onScreen(Screen.Find) }, content)
+                Screen.Find -> FindScreen(library, content)
+                Screen.Update -> UpdateScreen(downloads, content)
             }
-
-            HorizontalDivider()
-            Text(vm.status, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
+/** The current song with play/pause, skip and a seek bar, shown on every screen. */
 @Composable
-private fun Preview(vm: MainViewModel) {
-    if (vm.loadingInfo) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(12.dp))
-            Text("Loading video info...")
+private fun NowPlayingBar(vm: LibraryViewModel, onOpen: () -> Unit) {
+    var position by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.isPlaying, vm.currentSong) {
+        while (true) {
+            if (!dragging) position = vm.positionMs().toFloat()
+            if (!vm.isPlaying) break
+            delay(500)
         }
-        return
     }
-    val info = vm.info ?: return
+    val duration = vm.durationMs.toFloat()
 
-    Card(Modifier.fillMaxWidth()) {
-        info.thumbnail?.let {
-            AsyncImage(
-                model = it,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+    Surface(tonalElevation = 3.dp) {
+        Column(Modifier.navigationBarsPadding()) {
+            HorizontalDivider()
+            if (duration > 0) {
+                Slider(
+                    value = position.coerceIn(0f, duration),
+                    onValueChange = { dragging = true; position = it },
+                    onValueChangeFinished = { vm.seekTo(position.toLong()); dragging = false },
+                    valueRange = 0f..duration,
+                    modifier = Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 12.dp),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)),
-            )
+                    .clickable(onClick = onOpen)
+                    .padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
+            ) {
+                val file = vm.songs.find { it.name == vm.currentSong }?.file
+                    ?: vm.currentSong?.let { File(Library.get(LocalContext.current).dir, it) }
+                CoverArt(file, 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(vm.currentTitle ?: vm.currentSong.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val time = if (duration > 0) {
+                        "${formatDuration(position.toLong() / 1000)} / ${formatDuration(vm.durationMs / 1000)}"
+                    } else null
+                    Text(
+                        listOfNotNull(vm.currentArtist, time).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
+                    Icon(AppIcons.Previous, contentDescription = "Previous")
+                }
+                IconButton(onClick = vm::togglePlay) {
+                    Icon(if (vm.isPlaying) AppIcons.Pause else AppIcons.Play, contentDescription = if (vm.isPlaying) "Pause" else "Play")
+                }
+                IconButton(onClick = { vm.next() }, enabled = vm.hasNext) {
+                    Icon(AppIcons.Next, contentDescription = "Next")
+                }
+            }
         }
-        Column(Modifier.padding(12.dp)) {
-            Text(info.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            info.channel?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            Spacer(Modifier.height(8.dp))
-            Stat("Length", info.duration?.let(::formatDuration))
-            Stat("Views", info.viewCount?.let(::formatCount))
-            Stat("Likes", info.likeCount?.let(::formatCount))
-            Stat("Uploaded", info.uploadDate)
-        }
-    }
-}
-
-@Composable
-private fun Stat(name: String, value: String?) {
-    value ?: return
-    Row {
-        Text(
-            name,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(88.dp),
-        )
-        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
