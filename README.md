@@ -11,7 +11,9 @@ The side panel (☰) switches between four modes:
 - **Download**: the PC app's window.
 - **Library**: every MP3 the app holds, with cover art. Tap a song to play it;
   it keeps playing in the background, with controls in the notification and on
-  the lock screen. Make playlists from a song's ⋮ menu.
+  the lock screen. Make playlists from a song's ⋮ menu. The loop button
+  cycles through off, loop the playlist and loop the song, and the speed
+  button sets 0.5× to 2×. Both are remembered.
 - **Find MP3s on phone**: lists the MP3s already on the phone (after you allow
   access to music) so you can search, tick and copy them into the library.
   **Pick files** opens the system file picker instead and needs no permission.

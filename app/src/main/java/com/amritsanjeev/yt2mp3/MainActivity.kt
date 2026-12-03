@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +19,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -53,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -218,7 +226,7 @@ private fun NowPlayingBar(vm: LibraryViewModel, onOpen: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpen)
-                    .padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
+                    .padding(horizontal = 16.dp),
             ) {
                 val file = vm.songs.find { it.name == vm.currentSong }?.file
                     ?: vm.currentSong?.let { File(Library.get(LocalContext.current).dir, it) }
@@ -237,14 +245,68 @@ private fun NowPlayingBar(vm: LibraryViewModel, onOpen: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
-                    Icon(AppIcons.Previous, contentDescription = "Previous")
-                }
-                IconButton(onClick = vm::togglePlay) {
-                    Icon(if (vm.isPlaying) AppIcons.Pause else AppIcons.Play, contentDescription = if (vm.isPlaying) "Pause" else "Play")
-                }
-                IconButton(onClick = { vm.next() }, enabled = vm.hasNext) {
-                    Icon(AppIcons.Next, contentDescription = "Next")
+            }
+            PlayerControls(vm)
+        }
+    }
+}
+
+/** Loop, previous, play/pause, next and speed, in a row like YouTube Music's. */
+@Composable
+private fun PlayerControls(vm: LibraryViewModel) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        val (repeatIcon, repeatLabel) = when (vm.repeatMode) {
+            Player.REPEAT_MODE_ALL -> AppIcons.Repeat to "Looping the queue"
+            Player.REPEAT_MODE_ONE -> AppIcons.RepeatOne to "Looping this song"
+            else -> AppIcons.Repeat to "Loop off"
+        }
+        IconButton(onClick = vm::cycleRepeat) {
+            Icon(
+                repeatIcon,
+                contentDescription = repeatLabel,
+                tint = if (vm.repeatMode == Player.REPEAT_MODE_OFF) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+        }
+        IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
+            Icon(AppIcons.Previous, contentDescription = "Previous")
+        }
+        FilledIconButton(onClick = vm::togglePlay, modifier = Modifier.size(52.dp)) {
+            Icon(
+                if (vm.isPlaying) AppIcons.Pause else AppIcons.Play,
+                contentDescription = if (vm.isPlaying) "Pause" else "Play",
+            )
+        }
+        IconButton(onClick = { vm.next() }, enabled = vm.hasNext) {
+            Icon(AppIcons.Next, contentDescription = "Next")
+        }
+        Box {
+            var menu by remember { mutableStateOf(false) }
+            TextButton(onClick = { menu = true }) {
+                Text(
+                    speedLabel(vm.speed),
+                    color = if (vm.speed == 1f) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                )
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                for (s in SPEEDS) {
+                    DropdownMenuItem(
+                        text = { Text(if (s == 1f) "1× (normal)" else speedLabel(s)) },
+                        onClick = {
+                            vm.changeSpeed(s)
+                            menu = false
+                        },
+                        trailingIcon = if (s == vm.speed) {
+                            { Text("✓", color = MaterialTheme.colorScheme.primary) }
+                        } else null,
+                    )
                 }
             }
         }

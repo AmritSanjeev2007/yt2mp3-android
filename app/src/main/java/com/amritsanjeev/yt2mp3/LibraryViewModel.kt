@@ -50,6 +50,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var durationMs by mutableStateOf(0L)
         private set
+    /** Player.REPEAT_MODE_OFF, _ALL (loop the queue) or _ONE (loop this song). */
+    var repeatMode by mutableStateOf(Player.REPEAT_MODE_OFF)
+        private set
+    var speed by mutableStateOf(1f)
+        private set
+
+    /** Loop and speed are remembered between launches. */
+    private val prefs = app.getSharedPreferences("player", Application.MODE_PRIVATE)
 
     private var controller: MediaController? = null
     private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -65,6 +73,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         future.addListener({
             controller = runCatching { future.get() }.getOrNull()?.also {
                 it.addListener(listener)
+                // The service may already be playing with these; if not, apply the saved ones.
+                it.repeatMode = prefs.getInt(PREF_REPEAT, Player.REPEAT_MODE_OFF)
+                it.setPlaybackSpeed(prefs.getFloat(PREF_SPEED, 1f))
                 syncPlayer()
             }
         }, ContextCompat.getMainExecutor(app))
@@ -180,6 +191,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    /** Off → loop the whole queue → loop this song → off, like YouTube Music. */
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = nextRepeatMode(c.repeatMode)
+        prefs.edit().putInt(PREF_REPEAT, c.repeatMode).apply()
+    }
+
+    /** Changes speed without changing pitch. */
+    fun changeSpeed(value: Float) {
+        val c = controller ?: return
+        c.setPlaybackSpeed(value)
+        prefs.edit().putFloat(PREF_SPEED, value).apply()
+    }
+
     fun next() = controller?.seekToNextMediaItem()
     fun previous() = controller?.seekToPrevious()
     fun seekTo(ms: Long) = controller?.seekTo(ms)
@@ -195,6 +220,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         hasNext = c.hasNextMediaItem()
         hasPrevious = item != null
         durationMs = c.duration.takeIf { it > 0 } ?: 0L
+        repeatMode = c.repeatMode
+        speed = c.playbackParameters.speed
     }
 
     override fun onCleared() {
@@ -225,3 +252,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+private const val PREF_REPEAT = "repeat_mode"
+private const val PREF_SPEED = "speed"
+
+/** The speeds offered in the speed menu. */
+val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+
+fun nextRepeatMode(mode: Int): Int = when (mode) {
+    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+    else -> Player.REPEAT_MODE_OFF
+}
+
+/** 1f -> "1×", 1.25f -> "1.25×". */
+fun speedLabel(speed: Float): String =
+    (if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')) + "×"
